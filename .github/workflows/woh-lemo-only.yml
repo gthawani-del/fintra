@@ -1,0 +1,90 @@
+name: Woh Lamhe - Lemo ONLY full song
+on:
+  push:
+    branches: [feature/lemo-motion-studio]
+    paths:
+      - 'lemo-motion-studio/woh-lamhe-pure-lemo/**'
+      - '.github/workflows/woh-lemo-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - name: Checkout Fintra branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned official Lemo renderer
+        uses: actions/checkout@v4
+        with:
+          repository: lemomo-ai/lemo-opuscar
+          ref: bebbbe1aa92a3cb4bb6f83500e61b23a17d1aa00
+          path: lemo-core
+          persist-credentials: false
+      - name: Prepare FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -version | head -1
+      - name: Fetch the three original character photos
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd lemo-motion-studio/woh-lamhe-pure-lemo
+          mkdir -p assets/fonts
+          curl -fL --retry 3 --connect-timeout 20 --max-time 120 'https://d2ol7oe51mr4n9.cloudfront.net/user_3BjwTJYCzFGxri4Mx2xQr2GkqBc/49ffba72-3adf-4687-9302-bc8f8891017d.jpg' -o assets/walk-reference.jpeg
+          curl -fL --retry 3 --connect-timeout 20 --max-time 120 'https://d2ol7oe51mr4n9.cloudfront.net/user_3BjwTJYCzFGxri4Mx2xQr2GkqBc/609ace37-a9b1-42d7-81ab-33bdae3eb678.jpg' -o assets/seated-reference.jpeg
+          curl -fL --retry 3 --connect-timeout 20 --max-time 120 'https://d2ol7oe51mr4n9.cloudfront.net/user_3BjwTJYCzFGxri4Mx2xQr2GkqBc/65e7bab3-fda1-4c84-a3c5-df67059269fd.jpg' -o assets/shore-reference.jpeg
+          for file in assets/*.jpeg; do
+            test "$(stat -c%s "$file")" -gt 25000 || { echo "::error::Photograph missing $file"; exit 1; }
+            ffprobe -v error -f image2 -i "$file" -show_entries stream=width,height -of csv=p=0
+          done
+      - name: Install local OFL typography fonts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/woff"
+          cd "$RUNNER_TEMP/woff"
+          npm install --silent --no-audit --no-fund @fontsource/dm-sans@5.3.0 @fontsource/cormorant-garamond@5.3.0 @fontsource/bebas-neue@5.3.0
+          dest="$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/assets/fonts"
+          cp node_modules/@fontsource/dm-sans/files/dm-sans-latin-500-normal.woff2 "$dest/sans.woff2"
+          cp node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-400-normal.woff2 "$dest/serif.woff2"
+          cp node_modules/@fontsource/bebas-neue/files/bebas-neue-latin-400-normal.woff2 "$dest/display.woff2"
+      - name: Prepare existing audio-driven and lyric timings
+        run: |
+          set -euo pipefail
+          cp lemo-motion-studio/final-cut/lyric-highlights.json lemo-motion-studio/woh-lamhe-pure-lemo/lyric-highlights.json
+          cp lemo-motion-studio/final-cut/audio-motion.json lemo-motion-studio/woh-lamhe-pure-lemo/audio-motion.json
+          cp lemo-motion-studio/director-cut/lyrics-full-draft.json lemo-motion-studio/woh-lamhe-pure-lemo/lyrics-full-draft.json
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('lemo-motion-studio/woh-lamhe-pure-lemo')
+          assert len(json.loads((p/'lyric-highlights.json').read_text())) == 20
+          assert len(json.loads((p/'lyrics-full-draft.json').read_text())) == 34
+          PY
+      - name: Install official Lemo rendering dependencies
+        working-directory: lemo-core
+        run: sh plugin/skills/lemo-opuscar/scripts/setup.sh deps
+      - name: Test actual imagery and chorus kinetic typography
+        working-directory: lemo-core
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/out"
+          node core/render/video.mjs "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo" --q 'start=52.49&duration=3' --fps 12 --size 540x960 --workers 1 --out "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/out/chorus-proof.mp4"
+          ffprobe -v error -show_entries format=duration -of default=nw=1 "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/out/chorus-proof.mp4"
+      - name: Full 133-second Lemo frame renderer
+        working-directory: lemo-core
+        run: |
+          node core/render/video.mjs "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo" --fps 24 --size 720x1280 --workers 3 --out "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/out/visuals.mp4"
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 "$GITHUB_WORKSPACE/lemo-motion-studio/woh-lamhe-pure-lemo/out/visuals.mp4"
+      - name: Upload Lemo visuals (the original MP3 is never stored in Git)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Woh-Lamhe-Pure-Lemo-Visuals
+          path: |
+            lemo-motion-studio/woh-lamhe-pure-lemo/out/visuals.mp4
+            lemo-motion-studio/woh-lamhe-pure-lemo/out/chorus-proof.mp4
+          if-no-files-found: error
+          retention-days: 7
